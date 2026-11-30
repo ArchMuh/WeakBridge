@@ -7,7 +7,12 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.app.Notification
 import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.net.Uri
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
@@ -16,6 +21,7 @@ import dev.weakbridge.R
 import dev.weakbridge.ancs.AncsEvent
 import dev.weakbridge.service.BridgeForegroundService
 import dev.weakbridge.ui.MainActivity
+import dev.weakbridge.ui.NotificationDetailActivity
 import java.time.LocalTime
 import java.util.UUID
 
@@ -53,6 +59,7 @@ class NotificationBridge(
         listOf(
                 "iphone.messages" to R.string.notification_channel_messages,
                 "iphone.calls" to R.string.notification_channel_calls,
+                "iphone.calls2" to R.string.notification_channel_calls,
                 "iphone.mail" to R.string.notification_channel_mail,
                 "iphone.events" to R.string.notification_channel_events,
                 "iphone.other" to R.string.notification_channel_other,
@@ -65,9 +72,11 @@ class NotificationBridge(
                         id,
                         context.getString(name),
                         if (id == "bridge" || id == "media") NotificationManager.IMPORTANCE_LOW
+                        else if (id == "iphone.calls2") NotificationManager.IMPORTANCE_HIGH
                         else NotificationManager.IMPORTANCE_DEFAULT,
                     )
                 if (id.startsWith("iphone.")) channel.enableVibration(true)
+                if (id == "iphone.calls2") channel.vibrationPattern = CALL_PATTERN
                 manager.createNotificationChannel(channel)
             }
         // Remove stale mirrors after process death; private content is kept only in this process.
@@ -118,9 +127,10 @@ class NotificationBridge(
                 appId,
                 SystemClock.elapsedRealtime(),
                 eligible,
-                settings.alertCooldownSeconds,
+                if (event.category == 1) 0 else settings.alertCooldownSeconds,
             )
         render(if (alert) event.uid else null)
+        if (alert && event.category == 1) startCallVibration() else updateCallVibration()
     }
 
     /**
@@ -149,6 +159,7 @@ class NotificationBridge(
         rendered.remove(uid)
         manager.cancel(MIRROR_TAG, uid.toInt())
         render(null)
+        updateCallVibration()
     }
 
     fun clear() {
@@ -159,6 +170,7 @@ class NotificationBridge(
         summaries.clear()
         alerts.clear()
         session = UUID.randomUUID().toString()
+        stopCallVibration()
     }
 
     private fun canPost() =
@@ -202,6 +214,8 @@ class NotificationBridge(
             val builder =
                 NotificationCompat.Builder(context, channel(record.category))
                     .setSmallIcon(NotificationAppCatalog.icon(record.category))
+                    .setLargeIcon(NotificationAppCatalog.badge(record.appId, record.appName))
+                    .setColor(NotificationAppCatalog.color(record.appId))
                     .setContentTitle(title)
                     .setSubText(record.appName)
                     .setContentText(text)
@@ -211,7 +225,7 @@ class NotificationBridge(
                     .setSilent(record.uid != alertUid)
                     .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                     .setCategory(category(record.category))
-                    .setContentIntent(openApp)
+                    .setContentIntent(detailIntent(record))
                     .setDeleteIntent(intent(record.uid, "dismiss"))
                     .setPublicVersion(
                         NotificationCompat.Builder(context, channel(record.category))
@@ -238,7 +252,11 @@ class NotificationBridge(
                 }
             }
             try {
-                manager.notify(MIRROR_TAG, record.uid.toInt(), builder.build())
+                val built = builder.build()
+                if (record.category == 1) {
+                    built.flags = built.flags or Notification.FLAG_INSISTENT
+                }
+                manager.notify(MIRROR_TAG, record.uid.toInt(), built)
                 recordEvent("notification_posts")
                 rendered[record.uid] = projection
             } catch (_: SecurityException) {
@@ -307,6 +325,7 @@ class NotificationBridge(
                 manager.cancel(MIRROR_TAG, it.uid.toInt())
             }
         render(null)
+        updateCallVibration()
     }
 
     private fun intent(uid: Long, operation: String, appId: String? = null): PendingIntent {
@@ -342,7 +361,7 @@ class NotificationBridge(
 
     private fun channel(category: Int) =
         when (category) {
-            1,
+            1 -> "iphone.calls2"
             2,
             3 -> "iphone.calls"
             4 -> "iphone.messages"
@@ -363,7 +382,57 @@ class NotificationBridge(
 
     private fun groupKey(appId: String) = "dev.weakbridge.iphone.$appId"
 
+    private val handler = Handler(Looper.getMainLooper())
+    private val stopVibration = Runnable { vibrator()?.cancel() }
+    private var vibrating = false
+
+    private fun vibrator(): Vibrator? = context.getSystemService(Vibrator::class.java)
+
+    private fun startCallVibration() {
+        val v = vibrator() ?: return
+        vibrating = true
+        v.vibrate(VibrationEffect.createWaveform(CALL_PATTERN, 0))
+        handler.removeCallbacks(stopVibration)
+        handler.postDelayed(stopVibration, CALL_MAX_MS)
+    }
+
+    private fun stopCallVibration() {
+        if (!vibrating) return
+        vibrating = false
+        handler.removeCallbacks(stopVibration)
+        vibrator()?.cancel()
+    }
+
+    private fun updateCallVibration() {
+        if (store.values.none { it.category == 1 }) stopCallVibration()
+    }
+
+    private fun detailIntent(record: NotificationRecord): PendingIntent {
+        val intent =
+            Intent(context, NotificationDetailActivity::class.java).apply {
+                data = Uri.parse("weakbridge://detail/$session/${record.uid}")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                putExtra("uid", record.uid)
+                putExtra("session", session)
+                putExtra("app", record.appName)
+                putExtra("title", record.title)
+                putExtra("subtitle", record.subtitle)
+                putExtra("message", record.message)
+                putExtra("positive", record.positiveLabel)
+                putExtra("negative", record.negativeLabel)
+                putExtra("hidden", settings.hideNotificationContent)
+            }
+        return PendingIntent.getActivity(
+            context,
+            record.uid.toInt(),
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+    }
+
     companion object {
+        private val CALL_PATTERN = longArrayOf(0, 900, 500)
+        private const val CALL_MAX_MS = 45_000L
         private const val MIRROR_TAG = "iphone"
         private const val GROUP_TAG = "iphone.group."
     }
