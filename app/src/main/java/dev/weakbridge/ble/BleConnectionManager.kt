@@ -146,7 +146,7 @@ class BleConnectionManager(
         if (!passive)
             timeout =
                 scope.launch {
-                    delay(30_000)
+                    delay(20_000)
                     if (generations.accepts(generation)) fail(-1)
                 }
     }

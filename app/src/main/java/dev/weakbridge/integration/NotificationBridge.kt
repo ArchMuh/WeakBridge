@@ -251,6 +251,9 @@ class NotificationBridge(
                     builder.addAction(0, it, intent(record.uid, "negative"))
                 }
             }
+            // FLAG_INSISTENT (set below for calls) repeats until dismissed; never let a stuck
+            // call ring forever.
+            if (record.category == 1) builder.setTimeoutAfter(CALL_MAX_MS)
             try {
                 val built = builder.build()
                 if (record.category == 1) {

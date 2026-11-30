@@ -33,8 +33,12 @@ class ConnectionGeneration {
 
 class BleReconnectPolicy(private val jitter: () -> Double = { Random.nextDouble() }) {
     fun delayMs(attempt: Int): Long? {
-        if (attempt !in 0..5) return null
-        val base = minOf(300_000L, 10_000L shl attempt)
+        // Four direct attempts (10/30/90/300 s), then one passive autoConnect registration.
+        // Direct connects scan aggressively, so fewer of them means less radio time when the
+        // iPhone is away.
+        val bases = longArrayOf(10_000L, 30_000L, 90_000L, 300_000L)
+        if (attempt !in bases.indices) return null
+        val base = bases[attempt]
         return (base * (0.85 + jitter().coerceIn(0.0, 1.0) * 0.30)).toLong()
     }
 }

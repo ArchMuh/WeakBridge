@@ -156,10 +156,10 @@ class ProtocolTest {
         val high = BleReconnectPolicy { 1.0 }
         assertEquals(8500L, low.delayMs(0))
         assertEquals(11500L, high.delayMs(0))
-        assertEquals(255000L, low.delayMs(5))
-        assertNull(low.delayMs(6))
+        assertEquals(255000L, low.delayMs(3))
+        assertNull(low.delayMs(4))
         assertNull(low.delayMs(-1))
-        for (i in 1..5) assertTrue(low.delayMs(i)!! > low.delayMs(i - 1)!!)
+        for (i in 1..3) assertTrue(low.delayMs(i)!! > low.delayMs(i - 1)!!)
     }
 
     @Test

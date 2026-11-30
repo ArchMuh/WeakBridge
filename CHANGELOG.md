@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1 (fork) - 2026-12-01
+
+- Battery: fewer direct reconnect attempts (4 instead of 6) before passive autoConnect, and a 20 s direct-connect timeout (was 30 s), to cut radio time while the iPhone is out of range.
+- Battery: incoming-call notifications now time out after 45 s so a stuck call can never ring or vibrate indefinitely.
+
 ## 0.2.0 — 2026-11-02
 
 - Reorganize the watch interface into Connection, Settings, Notifications, Diagnostics and Help, with Russian/English resources and rotary navigation.

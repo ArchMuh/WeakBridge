@@ -1,6 +1,11 @@
 name: Build watch APK
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish (optional)
+        required: false
+        default: ""
 permissions:
   contents: write
 jobs:
@@ -13,6 +18,8 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
+      - name: Unit tests
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
       - name: Build
         run: ./gradlew :app:assembleWear --no-daemon
       - name: Find APK
@@ -23,3 +30,10 @@ jobs:
         with:
           name: apk
           path: out/WeakBridge-watch.apk
+      - name: Publish release
+        if: ${{ inputs.tag != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp out/WeakBridge-watch.apk "out/WeakBridge-watch-${{ inputs.tag }}.apk"
+          gh release create "${{ inputs.tag }}" "out/WeakBridge-watch-${{ inputs.tag }}.apk" --title "${{ inputs.tag }}" --notes "Battery tweaks, see CHANGELOG 0.2.1"
